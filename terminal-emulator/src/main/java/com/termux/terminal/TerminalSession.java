@@ -299,6 +299,28 @@ public final class TerminalSession extends TerminalOutput {
         mClient.onColorsChanged(this);
     }
 
+    private volatile String mOscCwd;
+
+    public String getOscCwd() {
+        return mOscCwd;
+    }
+
+    @Override
+    public void onCwdChanged(String cwd) {
+        mOscCwd = cwd;
+        if (mClient != null) mClient.onCwdChanged(this, cwd);
+    }
+
+    @Override
+    public void onSemanticPromptEvent(String eventType, String param) {
+        if (mClient != null) mClient.onSemanticPromptEvent(this, eventType, param);
+    }
+
+    @Override
+    public void onAlternateBufferChanged(boolean isAltBuffer) {
+        if (mClient != null) mClient.onAlternateBufferChanged(this, isAltBuffer);
+    }
+
     public int getPid() {
         return mShellPid;
     }

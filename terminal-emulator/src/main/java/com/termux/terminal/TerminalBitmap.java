@@ -129,7 +129,7 @@ public class TerminalBitmap {
 
 
 
-    protected final TerminalSessionClient mClient;
+    protected TerminalSessionClient mClient;
 
     protected int mBitmapNum;
     protected Bitmap mBitmap;

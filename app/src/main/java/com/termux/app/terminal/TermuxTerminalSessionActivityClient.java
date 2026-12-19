@@ -45,6 +45,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private static final int MAX_SESSIONS = 8;
 
     private SoundPool mBellSoundPool;
+    private final Runnable mScrollToCurrentSession = this::scrollToCurrentSession;
+
+    private void scrollToCurrentSession() {
+        TermuxService service = mActivity.getTermuxService();
+        if (service == null || !mActivity.isVisible()) return;
+        int index = service.getIndexOfSession(mActivity.getCurrentSession());
+        ListView list = mActivity.findViewById(R.id.terminal_sessions_list);
+        if (index >= 0 && list != null) list.smoothScrollToPosition(index);
+    }
 
     private int mBellSoundId;
 
@@ -96,6 +105,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // Store current session in shared preferences so that it can be restored later in
         // {@link #onStart} if needed.
         setCurrentStoredSession();
+        ListView list = mActivity.findViewById(R.id.terminal_sessions_list);
+        if (list != null) list.removeCallbacks(mScrollToCurrentSession);
 
         // Release mBellSoundPool resources, specially to prevent exceptions like the following to be thrown
         // java.util.concurrent.TimeoutException: android.media.SoundPool.finalize() timed out after 10 seconds
@@ -116,9 +127,33 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     @Override
     public void onTextChanged(@NonNull TerminalSession changedSession) {
+        if (mActivity.getTermuxNextController() != null) {
+            mActivity.getTermuxNextController().onTerminalTextChanged(changedSession);
+        }
         if (!mActivity.isVisible()) return;
 
         if (mActivity.getCurrentSession() == changedSession) mActivity.getTerminalView().onScreenUpdated();
+    }
+
+    @Override
+    public void onCwdChanged(@NonNull TerminalSession session, @NonNull String cwd) {
+        if (mActivity.getTermuxNextController() != null) {
+            mActivity.getTermuxNextController().onCwdChanged(session, cwd);
+        }
+    }
+
+    @Override
+    public void onSemanticPromptEvent(@NonNull TerminalSession session, @NonNull String eventType, @Nullable String param) {
+        if (mActivity.getTermuxNextController() != null) {
+            mActivity.getTermuxNextController().onSemanticPromptEvent(session, eventType, param);
+        }
+    }
+
+    @Override
+    public void onAlternateBufferChanged(@NonNull TerminalSession session, boolean isAltBuffer) {
+        if (mActivity.getTermuxNextController() != null) {
+            mActivity.getTermuxNextController().onAlternateBufferChanged(session, isAltBuffer);
+        }
     }
 
     @Override
@@ -146,6 +181,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         }
 
         int index = service.getIndexOfSession(finishedSession);
+        if (index < 0) return;
+        if (mActivity.getTermuxNextController() != null &&
+            mActivity.getTermuxNextController().onSessionFinished(finishedSession)) {
+            removeFinishedSession(finishedSession);
+            return;
+        }
 
         // For plugin commands that expect the result back, we should immediately close the session
         // and send the result back instead of waiting fo the user to press enter.
@@ -192,8 +233,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (!mActivity.isVisible()) return;
 
         String text = ShareUtils.getTextStringFromClipboardIfSet(mActivity, true);
-        if (text != null)
-            mActivity.getTerminalView().mEmulator.paste(text);
+        TerminalSession target = session != null ? session : mActivity.getCurrentSession();
+        if (text != null && target != null && target == mActivity.getCurrentSession() && target.getEmulator() != null)
+            target.getEmulator().paste(text);
     }
 
     @Override
@@ -302,6 +344,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // be stale, like current session not selected or scrolled to.
         checkAndScrollToSession(session);
         updateBackgroundColor();
+        if (mActivity.getTermuxNextController() != null) {
+            mActivity.getTermuxNextController().onSessionSelected(session);
+        }
     }
 
     void notifyOfSessionChange() {
@@ -435,7 +480,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         TermuxService service = mActivity.getTermuxService();
         if (service == null) return;
 
+        if (finishedSession.isRunning()) return;
+        TerminalSession current = mActivity.getCurrentSession();
         int index = service.removeTermuxSession(finishedSession);
+        if (index < 0) return;
+        if (current != finishedSession && service.getIndexOfSession(current) >= 0) {
+            checkAndScrollToSession(current);
+            return;
+        }
 
         int size = service.getTermuxSessionsSize();
         if (size == 0) {
@@ -453,6 +505,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     public void termuxSessionListNotifyUpdated() {
         mActivity.termuxSessionListNotifyUpdated();
+        if (mActivity.getTermuxNextController() != null) {
+            mActivity.getTermuxNextController().syncSessions();
+        }
     }
 
     public void checkAndScrollToSession(TerminalSession session) {
@@ -467,7 +522,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         termuxSessionsListView.setItemChecked(indexOfSession, true);
         // Delay is necessary otherwise sometimes scroll to newly added session does not happen
-        termuxSessionsListView.postDelayed(() -> termuxSessionsListView.smoothScrollToPosition(indexOfSession), 1000);
+        termuxSessionsListView.removeCallbacks(mScrollToCurrentSession);
+        termuxSessionsListView.postDelayed(mScrollToCurrentSession, 1000);
     }
 
 

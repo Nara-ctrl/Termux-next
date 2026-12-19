@@ -45,7 +45,7 @@ public class ITermImage {
 
 
 
-    protected final TerminalSessionClient mClient;
+    protected TerminalSessionClient mClient;
 
     protected final boolean mIsMultipart;
 

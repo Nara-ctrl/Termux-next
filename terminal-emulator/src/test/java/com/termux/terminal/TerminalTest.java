@@ -4,6 +4,19 @@ import java.io.UnsupportedEncodingException;
 
 public class TerminalTest extends TerminalTestCase {
 
+	public void testBothScreensReleasePreviousClient() {
+		withTerminalSized(10, 10);
+		TerminalSessionClient client = (TerminalSessionClient) java.lang.reflect.Proxy.newProxyInstance(
+			TerminalSessionClient.class.getClassLoader(), new Class<?>[]{TerminalSessionClient.class},
+			(proxy, method, args) -> null);
+		mTerminal.updateTerminalSessionClient(client);
+		assertSame(client, mTerminal.getScreen().getClient());
+		assertSame(client, mTerminal.mAltBuffer.getClient());
+		mTerminal.updateTerminalSessionClient(null);
+		assertNull(mTerminal.getScreen().getClient());
+		assertNull(mTerminal.mAltBuffer.getClient());
+	}
+
 	public void testCursorPositioning() throws Exception {
 		withTerminalSized(10, 10).placeCursorAndAssert(1, 2).placeCursorAndAssert(3, 5).placeCursorAndAssert(2, 2).enterString("A")
 				.assertCursorAt(2, 3);

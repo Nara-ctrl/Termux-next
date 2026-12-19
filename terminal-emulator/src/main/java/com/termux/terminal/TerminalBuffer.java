@@ -103,6 +103,12 @@ public final class TerminalBuffer {
         return mClient;
     }
 
+    void updateTerminalSessionClient(TerminalSessionClient client) {
+        mClient = client;
+        if (mTerminalSixel != null) mTerminalSixel.mClient = client;
+        for (TerminalBitmap bitmap : mTerminalBitmaps.values()) bitmap.mClient = client;
+    }
+
 
     public String getTranscriptText() {
         return getSelectedText(0, -getActiveTranscriptRows(), mColumns, mScreenRows).trim();

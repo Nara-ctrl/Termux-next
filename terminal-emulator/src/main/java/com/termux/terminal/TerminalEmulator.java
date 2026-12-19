@@ -508,6 +508,10 @@ public final class TerminalEmulator {
 
     public void updateTerminalSessionClient(TerminalSessionClient client) {
         mClient = client;
+        // Screens and their images outlive the Activity that created the session.
+        mMainBuffer.updateTerminalSessionClient(client);
+        mAltBuffer.updateTerminalSessionClient(client);
+        if (mITermImage != null) mITermImage.mClient = client;
         setCursorStyle();
         setCursorBlinkState(true);
     }
@@ -1873,6 +1877,7 @@ public final class TerminalEmulator {
                     // Clear new screen if alt buffer:
                     if (newScreen == mAltBuffer)
                         newScreen.blockSet(0, 0, mColumns, mRows, ' ', getStyle());
+                    mSession.onAlternateBufferChanged(newScreen == mAltBuffer);
                 }
                 break;
             }
@@ -2751,6 +2756,36 @@ public final class TerminalEmulator {
      *
      * The `bellOrStringTerminator` defines whether `OSC` command terminated with a `BEL` or `ST`.
      */
+    private static String parseOsc7Path(String uriText) {
+        if (uriText == null || uriText.isEmpty()) return null;
+        String rawPath;
+        if (uriText.startsWith("file://")) {
+            int slashIndex = uriText.indexOf('/', 7);
+            if (slashIndex < 0) return null;
+            rawPath = uriText.substring(slashIndex);
+        } else if (uriText.startsWith("/")) {
+            rawPath = uriText;
+        } else {
+            return null;
+        }
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(rawPath.length());
+        for (int i = 0; i < rawPath.length(); i++) {
+            char c = rawPath.charAt(i);
+            if (c == '%' && i + 2 < rawPath.length()) {
+                int hi = Character.digit(rawPath.charAt(i + 1), 16);
+                int lo = Character.digit(rawPath.charAt(i + 2), 16);
+                if (hi >= 0 && lo >= 0) {
+                    out.write((hi << 4) | lo);
+                    i += 2;
+                    continue;
+                }
+            }
+            byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
+            out.write(utf8, 0, utf8.length);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
     private void doOsc(String bellOrStringTerminator) {
         int value = -1;
         String textParameter = "";
@@ -2779,6 +2814,22 @@ public final class TerminalEmulator {
             case 2: // Change window title to T.
                 setTitle(textParameter);
                 break;
+            case 7: { // Current working directory (OSC 7 ; file://host/path)
+                String parsedPath = parseOsc7Path(textParameter);
+                if (parsedPath != null && !parsedPath.isEmpty()) {
+                    mSession.onCwdChanged(parsedPath);
+                }
+                break;
+            }
+            case 133: { // Semantic prompt markers (OSC 133 ; A / B / C / D;exitCode)
+                if (textParameter != null && !textParameter.isEmpty()) {
+                    int semi = textParameter.indexOf(';');
+                    String eventType = (semi >= 0) ? textParameter.substring(0, semi) : textParameter;
+                    String param = (semi >= 0) ? textParameter.substring(semi + 1) : null;
+                    mSession.onSemanticPromptEvent(eventType, param);
+                }
+                break;
+            }
             case 4:
                 // P s = 4 ; c ; spec → Change Color Number c to the color specified by spec. This can be a name or RGB
                 // specification as per XParseColor. Any number of c name pairs may be given. The color numbers correspond

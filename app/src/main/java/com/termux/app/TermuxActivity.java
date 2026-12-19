@@ -24,9 +24,12 @@ import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
-import android.widget.Toast;
 
 import com.termux.R;
+import com.termux.next.TermuxNextController;
+import com.termux.next.TermuxNextHostBinder;
+import com.termux.next.TermuxNextShellHook;
+import androidx.compose.ui.platform.ComposeView;
 import com.termux.app.api.file.FileReceiverActivity;
 import com.termux.app.terminal.TermuxActivityRootView;
 import com.termux.app.terminal.TermuxTerminalSessionActivityClient;
@@ -90,6 +93,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      * The {@link TerminalView} shown in  {@link TermuxActivity} that displays the terminal.
      */
     TerminalView mTerminalView;
+    private TermuxNextController mTermuxNextController;
+    private ComposeView mTermuxNextChatOverlay;
+    private ComposeView mTermuxNextRawTopBar;
 
     /**
      *  The {@link TerminalViewClient} interface implementation to allow for communication between
@@ -143,10 +149,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
      */
     private final BroadcastReceiver mTermuxActivityBroadcastReceiver = new TermuxActivityBroadcastReceiver();
 
-    /**
-     * The last toast shown, used cancel current toast before showing new in {@link #showToast(String, boolean)}.
-     */
-    Toast mLastToast;
+    private Boolean mShowingNextChat;
 
     /**
      * If between onResume() and onStop(). Note that only one session is in the foreground of the terminal view at the
@@ -253,6 +256,20 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         registerForContextMenu(mTerminalView);
 
+        // Termux-next Hybrid Portrait Chat UI
+        mTermuxNextController = new TermuxNextController(this);
+        mTermuxNextChatOverlay = findViewById(R.id.termux_next_chat_overlay);
+        mTermuxNextRawTopBar = findViewById(R.id.termux_next_raw_topbar);
+        if (mTermuxNextChatOverlay != null) {
+            TermuxNextHostBinder.bindChatOverlay(mTermuxNextChatOverlay, mTermuxNextController);
+        }
+        if (mTermuxNextRawTopBar != null) {
+            TermuxNextHostBinder.bindRawTopBar(mTermuxNextRawTopBar, mTermuxNextController, () -> {
+                if (getDrawer() != null) getDrawer().openDrawer(Gravity.LEFT);
+            });
+        }
+        mTermuxNextController.applyHostVisibility();
+
         FileReceiverActivity.updateFileReceiverActivityComponentsState(this);
 
         try {
@@ -319,6 +336,10 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         // notification with the crash details if it did
         TermuxCrashUtils.notifyAppCrashFromCrashLogFile(this, LOG_TAG);
 
+        if (mTermuxNextController != null) {
+            mTermuxNextController.onActivityResumed();
+        }
+
         mIsOnResumeAfterOnCreate = false;
     }
 
@@ -350,11 +371,16 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         Logger.logDebug(LOG_TAG, "onDestroy");
 
+        if (mTermuxNextController != null) {
+            mTermuxNextController.onDestroy();
+            mTermuxNextController = null;
+        }
         if (mIsInvalidState) return;
 
         if (mTermuxService != null) {
             // Do not leave service and session clients with references to activity.
-            mTermuxService.unsetTermuxTerminalSessionClient();
+            if (mTermuxService.getTermuxTerminalSessionClient() == mTermuxTerminalSessionActivityClient)
+                mTermuxService.unsetTermuxTerminalSessionClient();
             mTermuxService = null;
         }
 
@@ -403,6 +429,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                         if (intent != null && intent.getExtras() != null) {
                             launchFailsafe = intent.getExtras().getBoolean(TERMUX_ACTIVITY.EXTRA_FAILSAFE_SESSION, false);
                         }
+                        TermuxNextShellHook.ensureInstalled();
                         mTermuxTerminalSessionActivityClient.addNewSession(launchFailsafe, null);
                     } catch (WindowManager.BadTokenException e) {
                         // Activity finished - ignore.
@@ -413,6 +440,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
                 finishActivityIfNotFinishing();
             }
         } else {
+            TermuxNextShellHook.ensureInstalled();
             // If termux was started from launcher "New session" shortcut and activity is recreated,
             // then the original intent will be re-delivered, resulting in a new session being re-added
             // each time.
@@ -427,6 +455,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
         // Update the {@link TerminalSession} and {@link TerminalEmulator} clients.
         mTermuxService.setTermuxTerminalSessionClient(mTermuxTerminalSessionActivityClient);
+        if (mTermuxNextController != null) {
+            mTermuxNextController.syncSessions();
+        }
     }
 
     @Override
@@ -601,7 +632,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
     @SuppressLint("RtlHardcoded")
     @Override
     public void onBackPressed() {
-        if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
+        if (getOnBackPressedDispatcher().hasEnabledCallbacks()) {
+            getOnBackPressedDispatcher().onBackPressed();
+        } else if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
             getDrawer().closeDrawers();
         } else {
             finishActivityIfNotFinishing();
@@ -615,15 +648,9 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
         }
     }
 
-    /** Show a toast and dismiss the last one if still visible. */
+    /** Session and title notifications stay silent in both Termux-next views. */
     public void showToast(String text, boolean longDuration) {
-        if (text == null || text.isEmpty()) return;
-        if (mLastToast != null) mLastToast.cancel();
-        mLastToast = Toast.makeText(TermuxActivity.this, text, longDuration ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT);
-        mLastToast.setGravity(Gravity.TOP, 0, 0);
-        mLastToast.show();
     }
-
 
 
     @Override
@@ -856,7 +883,7 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
 
     public void termuxSessionListNotifyUpdated() {
-        mTermuxSessionListViewController.notifyDataSetChanged();
+        if (mTermuxSessionListViewController != null) mTermuxSessionListViewController.notifyDataSetChanged();
     }
 
     public boolean isVisible() {
@@ -879,6 +906,30 @@ public final class TermuxActivity extends AppCompatActivity implements ServiceCo
 
     public TerminalView getTerminalView() {
         return mTerminalView;
+    }
+
+    public TermuxNextController getTermuxNextController() {
+        return mTermuxNextController;
+    }
+
+    public void updateTermuxNextHostVisibility(boolean showChatOverlay) {
+        if (mShowingNextChat != null && mShowingNextChat == showChatOverlay) return;
+        mShowingNextChat = showChatOverlay;
+        if (mTermuxNextChatOverlay != null) {
+            mTermuxNextChatOverlay.setVisibility(showChatOverlay ? View.VISIBLE : View.GONE);
+        }
+        if (mTermuxNextRawTopBar != null) {
+            mTermuxNextRawTopBar.setVisibility(showChatOverlay ? View.GONE : View.VISIBLE);
+        }
+        if (mTerminalView != null) {
+            mTerminalView.setFocusable(!showChatOverlay);
+            mTerminalView.setFocusableInTouchMode(!showChatOverlay);
+            if (showChatOverlay) {
+                mTerminalView.clearFocus();
+            } else {
+                mTerminalView.requestFocus();
+            }
+        }
     }
 
     public TermuxTerminalViewClient getTermuxTerminalViewClient() {

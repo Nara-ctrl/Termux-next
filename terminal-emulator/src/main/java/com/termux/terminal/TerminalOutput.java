@@ -29,4 +29,10 @@ public abstract class TerminalOutput {
 
     public abstract void onColorsChanged();
 
+
+    public void onCwdChanged(String cwd) {}
+
+    public void onSemanticPromptEvent(String eventType, String param) {}
+
+    public void onAlternateBufferChanged(boolean isAltBuffer) {}
 }

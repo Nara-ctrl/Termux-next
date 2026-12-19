@@ -45,7 +45,7 @@ public class TerminalSixel {
 
 
 
-    protected final TerminalSessionClient mClient;
+    protected TerminalSessionClient mClient;
 
     protected Bitmap mBitmap;
 

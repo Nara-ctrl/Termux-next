@@ -52,4 +52,10 @@ public interface TerminalSessionClient {
 
     boolean hasLogLevelVerbose();
 
+
+    default void onCwdChanged(@NonNull TerminalSession session, @NonNull String cwd) {}
+
+    default void onSemanticPromptEvent(@NonNull TerminalSession session, @NonNull String eventType, @Nullable String param) {}
+
+    default void onAlternateBufferChanged(@NonNull TerminalSession session, boolean isAltBuffer) {}
 }
